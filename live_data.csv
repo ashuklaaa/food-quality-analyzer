@@ -1,0 +1,2 @@
+gas_level,temperature,humidity,freshness_score,status,predicted_shelf_life
+500.0,28.0,65.0,33.099999999999994,Spoiled,24.066641060669042
