@@ -1,0 +1,97 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // --- GLOBAL HELPER FUNCTIONS ---
+
+    /**
+     * @description Checks if the user is authenticated with a valid UID.
+     */
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /**
+     * @description Checks if the authenticated user has an entry in the admin roles collection.
+     * This uses DBAC (Database-Based Access Control) to grant elevated privileges.
+     */
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/roles_admin/$(request.auth.uid));
+    }
+
+    /**
+     * @description Verifies administrative authority and document existence for destructive operations.
+     */
+    function isExistingAdmin() {
+      return isAdmin() && resource != null;
+    }
+
+    // --- COLLECTION RULES ---
+
+    /**
+     * @description Public profiles for the FreshSense team.
+     * @path /team_members/{teamMemberId}
+     * @allow get, list: if true (Public viewing)
+     * @allow create, update, delete: if isAdmin() (Management restricted to admins)
+     * @principle Public read with admin-only management.
+     */
+    match /team_members/{teamMemberId} {
+      allow get, list: if true;
+      allow create: if isAdmin();
+      allow update, delete: if isExistingAdmin();
+    }
+
+    /**
+     * @description Monitored produce items and their freshness scores.
+     * @path /produce_items/{produceItemId}
+     * @allow get, list: if true (Publicly accessible data page)
+     * @allow create, update, delete: if isAdmin() (Only admins or system processes can update data)
+     * @principle Structural segregation of public metrics and restricted updates.
+     */
+    match /produce_items/{produceItemId} {
+      allow get, list: if true;
+      allow create: if isAdmin();
+      allow update, delete: if isExistingAdmin();
+    }
+
+    /**
+     * @description Hardware sensor metadata.
+     * @path /sensors/{sensorId}
+     * @allow get, list: if true (Publicly visible IoT system components)
+     * @allow create, update, delete: if isAdmin() (Only admins can register or modify sensors)
+     * @principle Admin-gated write operations for hardware infrastructure.
+     */
+    match /sensors/{sensorId} {
+      allow get, list: if true;
+      allow create: if isAdmin();
+      allow update, delete: if isExistingAdmin();
+
+      /**
+       * @description Individual data points/readings from a specific sensor.
+       * @path /sensors/{sensorId}/sensor_readings/{sensorReadingId}
+       * @allow get, list: if true (Live data feed for public consumption)
+       * @allow create: if isAdmin() && request.resource.data.sensorId == sensorId (Ensures data integrity)
+       * @principle Relational integrity enforced via path parameters.
+       */
+      match /sensor_readings/{sensorReadingId} {
+        allow get, list: if true;
+        allow create: if isAdmin() && request.resource.data.sensorId == sensorId;
+        allow update: if isExistingAdmin() && request.resource.data.sensorId == resource.data.sensorId;
+        allow delete: if isExistingAdmin();
+      }
+    }
+
+    /**
+     * @description Private collection for administrative role assignments.
+     * @path /roles_admin/{uid}
+     * @allow get: if isSignedIn() && request.auth.uid == uid (Users can see their own status)
+     * @allow list: if false (Prevents listing all administrators)
+     * @allow write: if false (Roles cannot be self-assigned; must be managed via Firebase Console)
+     * @principle Strict isolation of privilege-granting data.
+     */
+    match /roles_admin/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+  }
+}
